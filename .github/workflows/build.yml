@@ -1,0 +1,26 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: |
+          npm init -y
+          npm install @capacitor/core@8 @capacitor/cli@8 @capacitor/android@8 @capacitor/filesystem@8 @capacitor/share@8 pdf-lib@1.17.1 pdfjs-dist@3.11.174
+          mkdir www
+          cp index.html node_modules/pdf-lib/dist/pdf-lib.min.js node_modules/pdfjs-dist/build/pdf.min.js node_modules/pdfjs-dist/build/pdf.worker.min.js www/
+          echo '{"appId":"com.saif.pdfbox","appName":"PDF Box","webDir":"www"}' > capacitor.config.json
+          npx cap add android
+          cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pdf-box-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
