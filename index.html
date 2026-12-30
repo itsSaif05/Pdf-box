@@ -1,0 +1,84 @@
+<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PDF Box</title><style>
+body{margin:0;font-family:sans-serif;background:#f3f5f9;color:#172033;padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 16px)}
+h1{margin:0 0 4px}#grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
+button{border:0;border-radius:14px;padding:18px 12px;font-size:16px;background:#fff;color:#172033;box-shadow:0 1px 4px #0002}
+button.go{background:#2456d6;color:#fff;width:100%}#tool{display:none}
+input{box-sizing:border-box;width:100%;margin:8px 0 16px;padding:12px;font-size:16px;background:#fff;border:1px solid #ccd;border-radius:10px}
+#msg{margin-top:12px;font-weight:bold}
+</style></head><body>
+<h1>PDF Box</h1><div>Offline, bina ads. Files phone se bahar nahi jaati.</div>
+<div id="grid"></div>
+<div id="tool"><p><button id="back">← Wapas</button></p><h2 id="title"></h2>
+<input type="file" id="file"><label id="lab"></label><input id="opt">
+<button class="go" id="go">Banao</button><div id="msg"></div></div>
+<script src="pdf-lib.min.js"></script><script src="pdf.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const PDF='application/pdf';
+const T={
+merge:['Merge PDF','PDF chuno (2 ya zyada), chunne ke order mein judenge'],
+pick:['Split / Organize','Kaunse page, kis order mein? Jaise 3,1,5-8'],
+remove:['Delete pages','Kaunse page hatane hain? Jaise 2,4-6'],
+rotate:['Rotate PDF','Kitna ghumana hai? 90, 180 ya 270'],
+img:['JPG to PDF','Photos chuno'],
+jpg:['PDF to JPG',''],
+mark:['Watermark','Watermark text (English)'],
+num:['Page numbers','']};
+let cur;
+for(const k in T){const b=document.createElement('button');b.textContent=T[k][0];b.onclick=()=>open_(k);$('grid').append(b)}
+function open_(k){cur=k;$('grid').style.display='none';$('tool').style.display='block';
+$('title').textContent=T[k][0];$('lab').textContent=T[k][1];$('msg').textContent='';
+$('file').value='';$('file').multiple=k==='merge'||k==='img';$('file').accept=k==='img'?'image/*':PDF;
+$('opt').value=k==='rotate'?'90':'';$('opt').style.display=['pick','remove','rotate','mark'].includes(k)?'':'none'}
+$('back').onclick=()=>{$('tool').style.display='none';$('grid').style.display=''};
+function pages(s,n){const out=[];for(const part of s.split(',')){const m=part.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/);
+if(!m)throw Error('Page number aise likho: 1,3,5-8');const a=+m[1],b=+(m[2]||m[1]);
+if(a<1||b<a||b>n)throw Error('Is PDF mein '+n+' page hain');for(let i=a;i<=b;i++)out.push(i-1)}return out}
+const load=async f=>PDFLib.PDFDocument.load(await f.arrayBuffer());
+async function copy(dst,src,idx){(await dst.copyPages(src,idx)).forEach(p=>dst.addPage(p))}
+async function toJpegBytes(f){const bm=await createImageBitmap(f),s=Math.min(1,2400/Math.max(bm.width,bm.height));
+const c=document.createElement('canvas');c.width=bm.width*s;c.height=bm.height*s;const x=c.getContext('2d');
+x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(bm,0,0,c.width,c.height);
+return c.toDataURL('image/jpeg',.9)}
+async function run(files,v){
+ const {PDFDocument,StandardFonts,degrees,rgb}=PDFLib;
+ if(cur==='jpg'){pdfjsLib.GlobalWorkerOptions.workerSrc='pdf.worker.min.js';
+  const d=await pdfjsLib.getDocument({data:await files[0].arrayBuffer(),isEvalSupported:false}).promise,out=[];
+  for(let i=1;i<=d.numPages;i++){$('msg').textContent='Page '+i+'/'+d.numPages;
+   const p=await d.getPage(i),base=p.getViewport({scale:1}),vp=p.getViewport({scale:Math.min(2,2000/Math.max(base.width,base.height))});
+   const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;
+   await p.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
+   out.push({name:'page-'+i+'.jpg',data:c.toDataURL('image/jpeg',.9)})}
+  return out}
+ let doc=await PDFDocument.create();
+ if(cur==='merge'){for(const f of files){const s=await load(f);await copy(doc,s,s.getPageIndices())}}
+ else if(cur==='img'){for(const f of files){const im=await doc.embedJpg(await toJpegBytes(f));
+  doc.addPage([im.width,im.height]).drawImage(im,{x:0,y:0,width:im.width,height:im.height})}}
+ else{const src=await load(files[0]),n=src.getPageCount();
+  if(cur==='pick')await copy(doc,src,pages(v,n));
+  else if(cur==='remove'){const del=new Set(pages(v,n)),keep=src.getPageIndices().filter(i=>!del.has(i));
+   if(!keep.length)throw Error('Saare page delete nahi kar sakte');await copy(doc,src,keep)}
+  else{doc=src;const font=await doc.embedFont(StandardFonts.HelveticaBold);
+   if(cur==='rotate'&&![90,180,270].includes(+v))throw Error('90, 180 ya 270 likho');
+   if(cur==='mark'&&!v.trim())throw Error('Text likho');
+   doc.getPages().forEach((p,i)=>{const {width:w,height:h}=p.getSize();
+    if(cur==='rotate')p.setRotation(degrees((p.getRotation().angle+ +v)%360));
+    if(cur==='mark'){const s=Math.min(60,w*.8/font.widthOfTextAtSize(v,1)),half=font.widthOfTextAtSize(v,s)*.354;
+     p.drawText(v,{x:w/2-half,y:h/2-half,size:s,font,rotate:degrees(45),color:rgb(.5,.5,.5),opacity:.35})}
+    if(cur==='num')p.drawText(String(i+1),{x:w/2-6,y:20,size:12,font})})}}
+ return [{name:'pdfbox-'+Date.now()+'.pdf',data:await doc.saveAsBase64({dataUri:true})}]}
+async function save(out){
+ const C=window.Capacitor;
+ if(C&&C.isNativePlatform()){const {Filesystem,Share}=C.Plugins,uris=[];
+  for(const o of out)uris.push((await Filesystem.writeFile({path:o.name,data:o.data.split(',')[1],directory:'CACHE'})).uri);
+  await Share.share({files:uris})}
+ else for(const o of out){const a=document.createElement('a');a.href=o.data;a.download=o.name;a.click()}}
+$('go').onclick=async()=>{const f=[...$('file').files];
+ if(!f.length)return $('msg').textContent='Pehle file chuno';
+ $('go').disabled=true;$('msg').textContent='Ban raha hai...';
+ try{await save(await run(f,$('opt').value));$('msg').textContent='Ho gaya ✅'}
+ catch(e){$('msg').textContent=/encrypt/i.test(e.message)?'Password wali PDF support nahi hai':e.message}
+ $('go').disabled=false};
+</script></body></html>
